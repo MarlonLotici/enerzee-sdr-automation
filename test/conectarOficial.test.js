@@ -82,6 +82,20 @@ test('validarEInscrever: falha na inscrição do webhook é reportada como tal',
     assert.equal(r.etapa, 'webhook');
     assert.match(r.erro, /inscrição do webhook/);
 });
+test('validarEInscrever: sem permissão pra inscrever, mas app já inscrito na WABA, conecta', async () => {
+    const f = fetchFalso({ ...rotasOk,
+        [`POST ${OK.wabaId}/subscribed_apps`]: { status: 403, body: { error: { code: 200, message: '(#200) Permissions error' } } },
+        [`GET ${OK.wabaId}/subscribed_apps`]: { status: 200, body: { data: [{ whatsapp_business_api_data: { name: 'Antix' } }] } } });
+    const r = await validarEInscrever(OK, { fetchImpl: f.impl });
+    assert.equal(r.ok, true);
+});
+test('validarEInscrever: sem permissão e nenhum app inscrito continua falhando', async () => {
+    const f = fetchFalso({ ...rotasOk,
+        [`POST ${OK.wabaId}/subscribed_apps`]: { status: 403, body: { error: { code: 200, message: '(#200) Permissions error' } } },
+        [`GET ${OK.wabaId}/subscribed_apps`]: { status: 200, body: { data: [] } } });
+    const r = await validarEInscrever(OK, { fetchImpl: f.impl });
+    assert.equal(r.etapa, 'webhook');
+});
 
 test('testarConexao: número ok e app inscrito', async () => {
     const f = fetchFalso({ ...rotasOk, [`GET ${OK.wabaId}/subscribed_apps`]: { status: 200, body: { data: [{ whatsapp_business_api_data: { name: 'Antix' } }] } } });
