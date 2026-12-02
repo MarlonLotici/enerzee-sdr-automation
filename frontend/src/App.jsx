@@ -17,6 +17,7 @@ const RelatorioResultados = lazy(() => import("@/components/RelatorioResultados"
 const Dashboard = lazy(() => import("./Dashboard"))
 const AuditorDashboard = lazy(() => import("./components/AuditorDashboard"))
 const Campanhas = lazy(() => import("./components/Campanhas"))
+const CustosDashboard = lazy(() => import("./components/CustosDashboard"))
 const CarregandoTela = () => (
     <div className="h-full flex items-center justify-center p-8"><Loader2 className="h-6 w-6 animate-spin text-amber-400" /></div>
 )
@@ -215,6 +216,13 @@ function AppSidebar({ activeTab, setActiveTab, leadsCount, onLogout, contaInboun
     // --- ESTADOS DE NAVEGAÇÃO E DADOS ---
     const [activeTab, setActiveTab] = useState("search");
     const [analyticsView, setAnalyticsView] = useState('relatorio')
+    // 💲 Aba de custos: só a conta administradora da Antix vê (o servidor decide em /api/admin/eu).
+    const [ehAdmin, setEhAdmin] = useState(false)
+    useEffect(() => {
+        if (!session?.access_token) return
+        fetch('/api/admin/eu', { headers: { Authorization: `Bearer ${session.access_token}` } })
+            .then(r => r.ok ? r.json() : { admin: false }).then(j => setEhAdmin(!!j.admin)).catch(() => {})
+    }, [session?.access_token])
     const [leads, setLeads] = useState([]);
     const [chats, setChats] = useState([]);
     const [activeChat, setActiveChat] = useState(null);
@@ -2242,6 +2250,7 @@ return (
            { key: 'overview', label: 'Resultados' },
            { key: 'operations', label: 'Operação' },
            { key: 'auditor', label: 'QA · Auditor' },
+           ...(ehAdmin ? [{ key: 'custos', label: '💲 Custos' }] : []),
         ].map(tab => (
             <button
                 key={tab.key}
@@ -2260,7 +2269,7 @@ return (
     {/* Conteúdo */}
     <div className="flex-1 overflow-auto">
         <Suspense fallback={<CarregandoTela />}>
-            {analyticsView === 'relatorio' ? <RelatorioResultados /> : analyticsView === 'overview' ? <VisualAnalytics /> : analyticsView === 'operations' ? <Dashboard /> : <AuditorDashboard socket={socket} />}
+            {analyticsView === 'custos' && ehAdmin ? <CustosDashboard /> : analyticsView === 'relatorio' ? <RelatorioResultados /> : analyticsView === 'overview' ? <VisualAnalytics /> : analyticsView === 'operations' ? <Dashboard /> : <AuditorDashboard socket={socket} />}
         </Suspense>
     </div>
 </TabsContent>

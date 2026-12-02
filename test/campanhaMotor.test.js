@@ -9,7 +9,7 @@ const USER = 'user-1';
 const CHIP = 'chip-1';
 const AGORA = new Date('2026-10-24T15:00:00Z'); // 12h BRT, dentro da janela 9-19
 
-function cenario({ leads, campanha = {}, regras = { whatsapp_provider: 'official', cloud_api_key: 'tk', cloud_base_url: 'https://g/v20.0/1' }, mensagens = [] } = {}) {
+function cenario({ leads, campanha = {}, regras = { whatsapp_provider: 'official', cloud_api_key: 'tk', cloud_base_url: 'https://g/v20.0/1' }, mensagens = [], qualidade = null } = {}) {
     const sb = criarFakeSupabase({
         leads: leads || [
             { id: 'L1', user_id: USER, instance_id: CHIP, whatsapp_id: '5511999990001@s.whatsapp.net', dono: 'Ana Lima', status: 'base', base_lote: 'inativos', dados_cliente: { produto: 'Plano Ouro' } },
@@ -38,13 +38,17 @@ function cenario({ leads, campanha = {}, regras = { whatsapp_provider: 'official
             return { id: `wamid.${++n}` };
         },
     };
+    const q = { atual: qualidade, consultas: 0 };
+    if (qualidade) transport.consultarQualidade = async () => { q.consultas++; if (q.atual === 'ERRO') throw new Error('fetch failed'); return { qualidade: q.atual }; };
+    const alertas = [];
     let relogio = AGORA;
     const motor = criarMotorCampanhas({
         supabase: sb, getRegras: async () => regras, transport,
         salvarMensagem: async (...a) => { historico.push(a); },
+        alerta: async (titulo) => { alertas.push(titulo); },
         agora: () => relogio, dormir: async () => {}, log: { log() {}, warn() {}, error() {} },
     });
-    return { sb, motor, enviados, historico, avancar: (ms) => { relogio = new Date(relogio.getTime() + ms); } };
+    return { sb, motor, enviados, historico, alertas, q, avancar: (ms) => { relogio = new Date(relogio.getTime() + ms); } };
 }
 
 test('iniciarCampanha: público = lotes do filtro, sem opt-out e SÓ do próprio tenant', async () => {
@@ -219,6 +223,47 @@ test('campanha termina sozinha quando ninguém tem próximo envio', async () => 
     await motor.tick(); // envia
     await motor.tick(); // fila vazia, nada agendado → conclui
     assert.equal(sb._db.campanhas[0].status, 'concluida');
+});
+
+test('trava de qualidade: amarelo segura o disparo, avisa 1x e retoma sozinho no verde', async () => {
+    const { sb, motor, enviados, alertas, q, avancar } = cenario({ qualidade: 'YELLOW' });
+    await motor.iniciarCampanha('C1', USER);
+    await motor.tick();
+    await motor.tick();
+    assert.equal(enviados.length, 0);
+    assert.equal(alertas.filter(a => /segurado/.test(a)).length, 1);
+    assert.equal(sb._db.campanhas[0].status, 'ativa'); // não pausa: só espera
+    assert.match(sb._db.campanhas[0].motivo_pausa, /YELLOW/);
+    assert.equal(q.consultas, 1); // cache: não bate na Meta a cada tick
+
+    q.atual = 'GREEN';
+    avancar(5 * 60 * 1000);
+    await motor.tick();
+    assert.equal(enviados.length, 2);
+    assert.ok(alertas.some(a => /verde/.test(a)));
+    assert.equal(sb._db.campanhas[0].motivo_pausa, null);
+});
+
+test('trava de qualidade: vermelho, desconhecido ou erro na consulta também seguram', async () => {
+    for (const nivel of ['RED', 'UNKNOWN', 'ERRO']) {
+        const { motor, enviados } = cenario({ qualidade: nivel });
+        await motor.iniciarCampanha('C1', USER);
+        await motor.tick();
+        assert.equal(enviados.length, 0, nivel);
+    }
+});
+
+test('trava de qualidade: aviso da Meta segura na hora por 1h mesmo com a API ainda verde', async () => {
+    const { motor, enviados, avancar } = cenario({ qualidade: 'GREEN', campanha: { limite_diario: 1 } });
+    await motor.iniciarCampanha('C1', USER);
+    motor.segurarPorQualidade(CHIP, 'FLAGGED');
+    await motor.tick();
+    avancar(30 * 60 * 1000);
+    await motor.tick();
+    assert.equal(enviados.length, 0);
+    avancar(31 * 60 * 1000);
+    await motor.tick();
+    assert.equal(enviados.length, 1);
 });
 
 test('motor desliga sozinho se as tabelas não existem (SQL não rodado)', async () => {

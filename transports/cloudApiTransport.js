@@ -229,6 +229,18 @@ async function listarTemplates(config, wabaId) {
         });
 }
 
+// Qualidade do número (GET /{phone_number_id}?fields=quality_rating): GREEN / YELLOW / RED / UNKNOWN.
+// O cloud_base_url já inclui o phone_number_id. Usada pela trava de disparo das campanhas.
+async function consultarQualidade(config) {
+    const apiKey = _apiKey(config);
+    if (!apiKey) throw new Error('Cloud API (Meta) sem access token configurado (cloud_api_key).');
+    const resp = await fetch(`${_base(config)}?fields=quality_rating,messaging_limit_tier`, { headers: { Authorization: `Bearer ${apiKey}` } });
+    let data = {};
+    try { data = await resp.json(); } catch { /* corpo vazio */ }
+    if (!resp.ok) throw new Error(`Cloud API qualidade ${resp.status}: ${data?.error?.message || resp.statusText}`);
+    return { qualidade: String(data?.quality_rating || 'UNKNOWN').toUpperCase(), limite: data?.messaging_limit_tier || null };
+}
+
 // Baixa uma mídia recebida (áudio/imagem/doc) da Cloud API.
 // Passo 1: GET {graphRoot}/{mediaId} -> { url, mime_type }  (raiz SEM o phone_number_id)
 // Passo 2: GET {url} com Bearer -> binário.
@@ -251,6 +263,7 @@ module.exports = {
     enviarAudio,
     uploadMidia,
     listarTemplates,
+    consultarQualidade,
     baixarMidia,
     marcarComoLido,
     normalizarInbound,

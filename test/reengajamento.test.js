@@ -139,8 +139,8 @@ test('limites do horário (08:00 entra, 21:00 não)', () => {
 });
 
 test('textos com e sem nome (os do pedido do Marlon)', () => {
-    assert.equal(r.montarTexto('lembrete', { nome: 'Andreia' }), 'Andreia, estou aqui pra te ajudar... consegue falar agora e testar como funciono?');
-    assert.equal(r.montarTexto('lembrete', { nome: '' }), 'Oi! Estou aqui pra te ajudar... consegue falar agora e testar como funciono?');
+    assert.equal(r.montarTexto('lembrete', { nome: 'Andreia' }), 'Andreia, estou aqui pra te ajudar... bora continuar nossa conversa! Ou você prefere ficar perdendo dinheiro à toa?');
+    assert.equal(r.montarTexto('lembrete', { nome: '' }), 'Oi! Estou aqui pra te ajudar... bora continuar nossa conversa! Ou você prefere ficar perdendo dinheiro à toa?');
     assert.equal(r.montarTexto('despedida', { nome: 'Andreia', agora: AGORA }), 'Andreia, respeito seu tempo e decisão, mas saiba que estou aqui se quiser conversar! Desejo uma ótima semana!');
     assert.equal(r.montarTexto('despedida', { nome: '', agora: AGORA }), 'Respeito seu tempo e decisão, mas saiba que estou aqui se quiser conversar! Desejo uma ótima semana!');
 });

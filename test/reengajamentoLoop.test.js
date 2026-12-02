@@ -49,7 +49,7 @@ test('envia o lembrete 1x e NÃO repete no ciclo seguinte (marca no Redis)', asy
     const r1 = await varrerReengajamentos(base);
     assert.equal(r1.enviados.length, 1);
     assert.equal(enviados[0].tipo, 'lembrete');
-    assert.equal(enviados[0].texto, 'Ana, estou aqui pra te ajudar... consegue falar agora e testar como funciono?');
+    assert.equal(enviados[0].texto, 'Ana, estou aqui pra te ajudar... bora continuar nossa conversa! Ou você prefere ficar perdendo dinheiro à toa?');
 
     const r2 = await varrerReengajamentos(base);
     assert.equal(r2.enviados.length, 0);

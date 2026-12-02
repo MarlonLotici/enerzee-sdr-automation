@@ -24,6 +24,7 @@ const { alertaCalendly, enviarAlerta, alertaThrottled } = require('./notifier');
 const budgetGuard = require('./budgetGuard'); // teto de custo / uso do dia por tenant (Redis)
 // 👁️ Observabilidade: buffer de erros recentes (pra enxergar a prod sem depender do cliente avisar).
 const obs = require('./lib/observabilidade');
+const custos = require('./lib/custos');
 const OWNER_USER_ID = process.env.OWNER_USER_ID || 'f437f090-5fa0-4a94-b4aa-8c22998c9cf6'; // Antix (vê erros no /api/health)
 
 // 📞 MOTOR DE LIGAÇÕES DE VOZ (Twilio Media Streams + Deepgram + ElevenLabs)
@@ -1122,6 +1123,39 @@ app.get('/api/instance/:instanceId/templates', autenticarMiddleware, async (req,
         const templates = await cloudApiTransport.listarTemplates({ apiKey: inst.cloud_api_key, baseUrl: inst.cloud_base_url }, inst.waba_id);
         res.json({ ok: true, templates });
     } catch (err) { res.status(502).json({ error: err.message }); }
+});
+
+// 💲 Painel de custos (SÓ administrador da Antix: custo é informação interna, cliente não vê).
+// ADMIN_USER_IDS = ids separados por vírgula; padrão = conta da Antix (dona da Sofia).
+const ADMIN_USER_IDS = new Set(String(process.env.ADMIN_USER_IDS || 'f437f090-5fa0-4a94-b4aa-8c22998c9cf6').split(',').map(s => s.trim()).filter(Boolean));
+app.get('/api/admin/eu', autenticarMiddleware, (req, res) => res.json({ admin: ADMIN_USER_IDS.has(req.user.id) }));
+app.get('/api/admin/custos', autenticarMiddleware, async (req, res) => {
+    if (!ADMIN_USER_IDS.has(req.user.id)) return res.status(403).json({ error: 'Só o administrador vê os custos.' });
+    try {
+        const dias = Math.min(Math.max(Number(req.query.dias) || 30, 1), 180);
+        const desde = new Date(Date.now() - dias * 86400000).toISOString();
+        const todas = async (montar) => {
+            const out = [];
+            for (let de = 0; de < 200000; de += 1000) {
+                const { data, error } = await montar().range(de, de + 999);
+                if (error) throw new Error(error.message);
+                out.push(...(data || []));
+                if (!data || data.length < 1000) break;
+            }
+            return out;
+        };
+        const [eventos, mensagens, { data: instancias }] = await Promise.all([
+            todas(() => supabase.from('custos_eventos').select('tipo, item, user_id, instance_id, qtd, usd, created_at').gte('created_at', desde).order('id'))
+                .catch(e => { if (/custos_eventos/.test(e.message)) return null; throw e; }),
+            todas(() => supabase.from('messages').select('instance_id, whatsapp_id, role, created_at').gte('created_at', desde).order('id')),
+            supabase.from('instances').select('id, name, agent_name, user_id'),
+        ]);
+        let precosMeta = {};
+        try { if (process.env.META_PRECOS) precosMeta = JSON.parse(process.env.META_PRECOS); } catch (_) {}
+        const resumo = custos.resumirCustos({ eventos: eventos || [], mensagens, instancias: instancias || [], precosMeta });
+        const inicioMedicao = (eventos || [])[0]?.created_at || null;
+        res.json({ ok: true, dias, desde, tabelaExiste: eventos !== null, inicioMedicao, ...resumo });
+    } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // Importação da base (linhas já mapeadas no navegador). Lotes de até 5000 linhas por chamada.

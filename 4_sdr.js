@@ -40,6 +40,7 @@ const { getTransport, baileysTransport, cloudApiTransport } = require('./transpo
 const { useSupabaseAuthState } = require('./auth_adapter');
 const { gerarAudioTTS } = require('./ttsElevenLabs');
 const { humanizarParaTTS } = require('./lib/humanizarTTS');
+const { configurarCustos, registrarCusto, extrairPricing, segundosDeAudio, PRECO_TTS_USD_1K, PRECO_STT_USD_HORA } = require('./lib/custos');
 const { detectarTomVoz } = require('./lib/tomVoz');
 const { createClient } = require('@supabase/supabase-js');
 const routerAgent = require('./agents/routerAgent'); // faz a distribuição entre os agentes dependendo da necessidade 
@@ -163,6 +164,7 @@ const pausasIntradiarias = new Map(); // instanceId → { dataGerada, breaks: [{
 
 // --- CONFIGURAÇÃO E SEGURANÇA ---
 const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_KEY);
+configurarCustos(supabase); // 💲 grava cada gasto (IA, Meta, voz, áudio) em custos_eventos → painel de custos
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY }); // mantido SÓ para transcrição de áudio (Whisper)
 // 🤖 Todo LLM de texto/visão passa pelo adaptador único do Claude (lib/llm.js).
 const { chamarLLM, MODELOS } = require('./lib/llm');
@@ -1274,7 +1276,7 @@ async function gerarRespostaIA(historico, contextoLead, instanceData) {
 }
 
 
-async function transcreverAudioIA(buffer) {
+async function transcreverAudioIA(buffer, custoCtx = {}) {
     const tempPath = `./temp_audio_${Date.now()}_${Math.floor(Math.random() * 10000)}.ogg`;
     try {
         fs.writeFileSync(tempPath, buffer);
@@ -1284,6 +1286,8 @@ async function transcreverAudioIA(buffer) {
             language: "pt",
             response_format: "json",
         });
+        const _seg = Math.max(10, segundosDeAudio(buffer?.length)); // Groq cobra no mínimo 10s por áudio
+        registrarCusto({ tipo: 'stt', item: 'groq-whisper', ...custoCtx, qtd: { segundos: _seg }, usd: _seg / 3600 * PRECO_STT_USD_HORA });
         return transcription.text;
     } catch (e) {
         console.error("❌ Erro na transcrição de áudio:", e.message);
@@ -1963,6 +1967,8 @@ async function enviarAudioTTS(sock, remoteJid, texto, lead, instanceId, voz = nu
             gerarAudioTTS(textoHumanizado, voz || undefined, { tom }),
             delay(duracaoFalaEstimadaMs)
         ]);
+        if (buffer) registrarCusto({ tipo: 'tts', item: 'elevenlabs', user_id: lead.user_id || regras?.user_id, instance_id: instanceId, lead_id: lead.id,
+            whatsapp_id: lead.whatsapp_id, qtd: { chars: textoHumanizado.length }, usd: textoHumanizado.length / 1000 * PRECO_TTS_USD_1K });
 
         if (oficial) {
             const r = await cloudApiTransport.enviarAudio(
@@ -2288,7 +2294,11 @@ if (matchClima) updates.sentiment = matchClima[1].toLowerCase();
             // sem perder o ritmo humano. Objeção ainda "pensa" um pouco mais (parece mais cuidadosa).
             const isObjecao = resposta.includes('CLIMA:DESCONFIADO') || resposta.includes('CLIMA:OCUPADO');
             const multiplicador = isObjecao ? 46 : 34;
-            const tempoBase = Math.min(trecho.length * multiplicador + 1400, 6300);
+            // Oficial (sem socket) não mostra "digitando...": a espera era só silêncio pro lead. Lá o 1º balão sai
+            // quase na hora e os seguintes têm só uma pausa curta de ritmo (2026-12-01, -5s por resposta).
+            const tempoBase = !sock
+                ? (i === 0 ? 600 : Math.min(trecho.length * 12 + 900, 2500))
+                : Math.min(trecho.length * multiplicador + 1400, 6300);
 
             await delay(tempoBase);
             if (i === 0 && await _chegouMsgNova()) {
@@ -5303,7 +5313,7 @@ if (funilEncerrado) {
 
         // 💸 Marca o tenant do fluxo p/ o teto de custo de LLM contar por conta
         // (cobre os agentes despachados abaixo, que não recebem userId na assinatura).
-        definirTenantLLM(lead.user_id || instanceData?.user_id, { leadId: lead.id, leadNome: lead.name });
+        definirTenantLLM(lead.user_id || instanceData?.user_id, { leadId: lead.id, leadNome: lead.name, instanceId });
 
         // Socket Baileys: exigido só para chips Baileys. Oficiais (Cloud API) respondem por
         // HTTP e não têm socket na memória — pulam essa checagem.
@@ -6740,13 +6750,18 @@ module.exports = {
             motorCampanhas.registrarStatuses(_statuses)
                 .catch(e => console.warn(`⚠️ [CAMPANHA] Falha ao registrar status: ${e.message}`));
         }
-        // 🚨 Qualidade do número caiu (DOWNGRADE/FLAGGED): pausa as campanhas do chip na hora.
+        // 💲 Cada mensagem que SAIU pelo número oficial vem com o `pricing` da Meta (cobrada ou não + categoria).
+        for (const p of extrairPricing(webhookBody)) {
+            registrarCusto({ tipo: 'meta', item: p.categoria, instance_id: instanceId, whatsapp_id: p.whatsapp_id,
+                qtd: { cobrada: p.cobrada, tipo: p.tipo }, ref: p.wamid, created_at: p.em });
+        }
+        // 🚨 Qualidade do número caiu (DOWNGRADE/FLAGGED): segura o disparo do chip na hora (mín. 1h). Depois o
+        // motor só volta a enviar quando a Meta mostrar o número VERDE de novo (retoma sozinho, sem clicar).
         const _qualidade = regrasCampanha.extrairAlertaQualidade(webhookBody);
         if (_qualidade) {
-            const pausadas = await motorCampanhas.pausarCampanhasDaInstancia(instanceId,
-                `Meta sinalizou qualidade ${_qualidade.evento} no número — campanhas pausadas.`).catch(() => []);
+            motorCampanhas.segurarPorQualidade(instanceId, _qualidade.evento);
             enviarAlerta(`🚨 Qualidade do número caiu (${_qualidade.evento})`,
-                `Chip ${instanceId.slice(0, 8)}: ${pausadas.length} campanha(s) pausada(s). Limite atual: ${_qualidade.limite || 'n/d'}.`, 15158332).catch(() => {});
+                `Chip ${instanceId.slice(0, 8)}: disparo segurado até a qualidade voltar ao verde. Limite atual: ${_qualidade.limite || 'n/d'}.`, 15158332).catch(() => {});
         }
 
         const norm = cloudApiTransport.normalizarInbound(webhookBody);
@@ -6792,7 +6807,7 @@ module.exports = {
                 const { buffer } = await cloudApiTransport.baixarMidia(
                     { apiKey: instanceData.cloud_api_key, baseUrl: instanceData.cloud_base_url }, norm.mediaId);
                 _audioRecebido = buffer;
-                const txt = await transcreverAudioIA(buffer);
+                const txt = await transcreverAudioIA(buffer, { instance_id: instanceId, user_id: instanceData?.user_id, whatsapp_id: norm.remoteJid });
                 if (txt) {
                     norm.texto = `(Áudio) ${txt}`;   // mesma convenção do caminho Baileys
                     console.log(`🎙️ [OFICIAL] Áudio transcrito: "${txt}"`);
@@ -6929,7 +6944,7 @@ module.exports = {
         }
         const _antigo = gavetaOficialTimers.get(_keyGaveta);
         if (_antigo) clearTimeout(_antigo);
-        const _janela = Number(process.env.GAVETA_OFICIAL_MS) || 7000; // 7s (era 10s, antes 15s): junta msgs picadas; se voltar a responder 2x a quem digita picado, subir via env GAVETA_OFICIAL_MS
+        const _janela = Number(process.env.GAVETA_OFICIAL_MS) || 5000; // 5s (era 7s, 10s, 15s; o ANTI-DUP + REPROCESSO cobrem msg que chega depois; junta msgs picadas); se voltar a responder 2x a quem digita picado, subir via env GAVETA_OFICIAL_MS
         const _leadId = lead.id;
         const _timer = setTimeout(async () => {
             gavetaOficialTimers.delete(_keyGaveta);
