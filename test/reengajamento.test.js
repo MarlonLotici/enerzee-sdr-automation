@@ -17,14 +17,14 @@ const conversa = (minDesdeResposta, minDesdeLead = minDesdeResposta + 1) => [
 ];
 const decide = (extra = {}) => r.decidirReengajamento({ lead, instancia, mensagens: conversa(50), flags: {}, agora: AGORA, ...extra });
 
-test('lembrete: lead não respondeu 45 min depois da Sofia', () => {
-    const d = decide({ mensagens: conversa(46) });
+test('lembrete: lead não respondeu 2 horas depois da Sofia', () => {
+    const d = decide({ mensagens: conversa(121) });
     assert.equal(d.acao, 'lembrete');
-    assert.equal(d.inboundEm, AGORA - 47 * MIN);
+    assert.equal(d.inboundEm, AGORA - 122 * MIN);
 });
 
-test('ainda não deu 45 min: aguarda', () => {
-    const d = decide({ mensagens: conversa(30) });
+test('ainda não deu 2 horas (o lead pode só estar ocupado): aguarda', () => {
+    const d = decide({ mensagens: conversa(90) });
     assert.equal(d.acao, 'nenhuma');
     assert.equal(d.motivo, 'aguardando');
 });
@@ -175,7 +175,7 @@ test('recusa numa das 3 últimas falas, mesmo que a última seja neutra, também
 });
 
 test('interesse não é recusa ("tenho interesse", "preciso de ajuda")', () => {
-    const msgs = [{ role: 'assistant', content: 'Oi', created_at: atras(60 * MIN) }, { role: 'user', content: 'Tenho interesse, preciso de ajuda com leads', created_at: atras(61 * MIN) }];
+    const msgs = [{ role: 'assistant', content: 'Oi', created_at: atras(130 * MIN) }, { role: 'user', content: 'Tenho interesse, preciso de ajuda com leads', created_at: atras(131 * MIN) }];
     assert.equal(decide({ mensagens: msgs }).acao, 'lembrete');
 });
 

@@ -2,6 +2,7 @@
 const { chamarLLM, MODELOS } = require('../lib/llm');
 const { alertaDegradacaoIA } = require('../notifier');
 const { faseDoCiclo, blocoDaFase, lembreteDaFase, anexarLembrete, tenantComCiclo } = require('../lib/cicloVenda');
+const { situacaoConvite, lembreteConvite } = require('../lib/conviteReuniao');
 
 // 🔁 CICLO DE AGENDAMENTO (sem atalho). Bug 2026-11-13: lead respondeu "Geração e qualificação" e a Sofia
 // já foi "solicitar os horários" (FAST-TRACK antigo). Agora reunião só depois de explorar a dor e mostrar
@@ -306,7 +307,11 @@ Você (closer) NÃO agenda, NÃO tem link e NÃO controla horários.
     const faseAtual = usaCiclo ? faseDoCiclo(historico, lead) : null;
     const blocoFase = faseAtual ? blocoDaFase(faseAtual) : '';
     // Além do bloco no prompt, um lembrete curto colado na última fala do cliente (o modelo obedece mais ao que está perto).
-    const mensagensParaLLM = anexarLembrete(historico, faseAtual ? lembreteDaFase(faseAtual) : '');
+    // Convite já feito e o lead perguntou em vez de topar: responde + checa, sem repetir o convite (lib/conviteReuniao.js).
+    const _lembreteFase = faseAtual ? lembreteDaFase(faseAtual) : '';
+    const _sitConvite = (!_lembreteFase && !isVoz && (intencao === 'DUVIDA' || intencao === 'LIXO')
+        && !String(lead?.whatsapp_id || '').includes('@web')) ? situacaoConvite(historico, lead) : null;
+    const mensagensParaLLM = anexarLembrete(historico, _lembreteFase || lembreteConvite(_sitConvite));
 
     // ─────────────────────────────────────────────────────────────────────────
     // PROMPT FINAL = Constituição + Override + DNA do Vendedor

@@ -40,7 +40,7 @@ const convSilenciosa = (minDesde) => [
 ];
 
 test('envia o lembrete 1x e NÃO repete no ciclo seguinte (marca no Redis)', async () => {
-    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(50) } });
+    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(130) } });
     const redis = redisFalso();
     const enviados = [];
     const enviar = async (x) => enviados.push(x);
@@ -58,7 +58,7 @@ test('envia o lembrete 1x e NÃO repete no ciclo seguinte (marca no Redis)', asy
 });
 
 test('duas varreduras ao mesmo tempo: só uma envia', async () => {
-    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(50) } });
+    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(130) } });
     const redis = redisFalso();
     let n = 0;
     const opts = { supabase, redis, enviar: async () => { n++; }, instancias: [inst], agora: AGORA, pausaEntreEnviosMs: 0, log: { log() {}, warn() {} } };
@@ -67,7 +67,7 @@ test('duas varreduras ao mesmo tempo: só uma envia', async () => {
 });
 
 test('falha no envio libera a marca (tenta de novo no próximo ciclo)', async () => {
-    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(50) } });
+    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(130) } });
     const redis = redisFalso();
     const log = { log() {}, warn() {} };
     const r1 = await varrerReengajamentos({ supabase, redis, enviar: async () => { throw new Error('Meta recusou'); }, instancias: [inst], agora: AGORA, pausaEntreEnviosMs: 0, log });
@@ -80,7 +80,7 @@ test('falha no envio libera a marca (tenta de novo no próximo ciclo)', async ()
 });
 
 test('Redis fora do ar: NÃO envia (melhor calar do que duplicar)', async () => {
-    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(50) } });
+    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(130) } });
     const redisQuebrado = { exists: async () => 0, set: async () => { throw new Error('redis fora'); }, del: async () => {} };
     let n = 0;
     await varrerReengajamentos({ supabase, redis: redisQuebrado, enviar: async () => { n++; }, instancias: [inst], agora: AGORA, pausaEntreEnviosMs: 0, log: { log() {}, warn() {} } });
@@ -88,7 +88,7 @@ test('Redis fora do ar: NÃO envia (melhor calar do que duplicar)', async () => 
 });
 
 test('simulação e dry_run: decidem e logam, mas não enviam nem reservam', async () => {
-    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(50) } });
+    const supabase = bancoFalso({ leads: [lead('l1', 'a@w')], mensagensPorWa: { 'a@w': convSilenciosa(130) } });
     const redis = redisFalso();
     let n = 0;
     const r = await varrerReengajamentos({ supabase, redis, enviar: async () => { n++; }, instancias: [inst], simular: true, agora: AGORA, pausaEntreEnviosMs: 0, log: { log() {}, warn() {} } });
@@ -102,7 +102,7 @@ test('simulação e dry_run: decidem e logam, mas não enviam nem reservam', asy
 
 test('teto por ciclo: não manda rajada', async () => {
     const leads = Array.from({ length: 12 }, (_, i) => lead(`l${i}`, `w${i}@w`));
-    const mensagensPorWa = Object.fromEntries(leads.map(l => [l.whatsapp_id, convSilenciosa(50)]));
+    const mensagensPorWa = Object.fromEntries(leads.map(l => [l.whatsapp_id, convSilenciosa(130)]));
     let n = 0;
     const r = await varrerReengajamentos({ supabase: bancoFalso({ leads, mensagensPorWa }), redis: redisFalso(), enviar: async () => { n++; }, instancias: [inst], agora: AGORA, maxEnvios: 5, pausaEntreEnviosMs: 0, log: { log() {}, warn() {} } });
     assert.equal(n, 5);
@@ -136,7 +136,7 @@ test('despedida ~22h depois, com texto de despedida', async () => {
 test('lead do widget do site (@web) é ignorado: não tenta enviar pela Meta, e o lead de telefone continua sendo atendido', async () => {
     const supabase = bancoFalso({
         leads: [lead('web1', 'web_abc123@web'), lead('l1', '554899990000@s.whatsapp.net')],
-        mensagensPorWa: { 'web_abc123@web': convSilenciosa(50), '554899990000@s.whatsapp.net': convSilenciosa(50) },
+        mensagensPorWa: { 'web_abc123@web': convSilenciosa(130), '554899990000@s.whatsapp.net': convSilenciosa(130) },
     });
     const enviados = [];
     const r = await varrerReengajamentos({

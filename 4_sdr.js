@@ -261,6 +261,8 @@ const { ANTIX_USER_ID, webhookDoTenant, postarDiscord, avisarTenant } = require(
 const { promptBriefing, promptProposta, cabecalhoBriefing, reuniaoTerminouAgora, OFERTA_ANTIX_PADRAO } = require('./lib/briefing');
 const { rodarProspeccao, ehDiaUtilBRT, horaBRT, dataBRT, linkWhatsApp } = require('./lib/prospeccao');
 const { faseDoCiclo, estagioDaFase, respostaCumpreFase, forcarEstagio, textoFixoDaFase, leadRecusou, tenantComCiclo, ehEsclarecimento, tirarEsclarecimento } = require('./lib/cicloVenda');
+const { situacaoConvite, tirarConviteRepetido, contarChecagens } = require('./lib/conviteReuniao');
+const { momentoDeAudio, juntarParaAudio } = require('./lib/momentoAudio');
 const { deveProporAgendamento, aceitouConviteDeReuniao, convidouReuniaoAntes, pediuHorarioDireto, prometeuVerAgenda, prometeHorarios, cicloLiberaHorarios, ehSaudacaoPura, querAgendar: querAgendarDecisao } = require('./lib/agendaDecisao');
 // 🧠 Triagem inteligente (escuta ativa): lê o momento da conversa e decide o modo (tira-dúvida,
 // objeção, qualificar, propor reunião, agendar) — lib/triagem.js. Só libera agenda quando faz sentido.
@@ -2251,12 +2253,17 @@ if (matchClima) updates.sentiment = matchClima[1].toLowerCase();
     // toda vez e caía no fallback de texto (erro no log + ~1s desperdiçado por mensagem).
     const ttsDisponivel = !!process.env.ELEVENLABS_API_KEY;
     const canalComAudio = !!sock || (await getRegrasEmCache(instanceId))?.whatsapp_provider === 'official';
-    const usarTTS = ttsDisponivel && canalComAudio && audiosJaEnviados < 2 && !temCalendly && (leadEnviouAudio || estagioEmocional || Math.random() < 0.25);
+    // Momento pelo CONTEÚDO (explica o valor / lead quer saber mais): não depende da etiqueta de estágio, que o modelo às vezes
+    // não escreve (bug 2026-12-03, Marcos: estágio ficou 0 e a explicação da solução saiu em texto). lib/momentoAudio.js
+    const momentoAudio = momentoDeAudio({ resposta: textoLimpo, textoLead: ultimaMsgUser?.content });
+    const usarTTS = ttsDisponivel && canalComAudio && audiosJaEnviados < 2 && !temCalendly && (leadEnviouAudio || estagioEmocional || momentoAudio || Math.random() < 0.25);
+    // Áudio = a resposta inteira (explicação + pergunta) num só, em vez de só o último balão ("Faz sentido pra você?" virava o áudio).
+    if (usarTTS) mensagensSplit = juntarParaAudio(mensagensSplit);
     // 🎭 Tom do áudio espelha o lead (sério / descontraído / empático...) — ver lib/tomVoz.js
     const tomVoz = usarTTS
         ? detectarTomVoz({ clima: matchClima?.[1], textoLead: ultimaMsgUser?.content?.replace(/^\(Áudio\)\s*/, '') })
         : 'neutro';
-    console.log(`🎙️ [TTS-DECISAO] usarTTS=${usarTTS} | tom=${tomVoz} | audiosJá=${audiosJaEnviados} | calendly=${temCalendly} | leadAudio=${leadEnviouAudio} | emocional=${estagioEmocional} | estágio=${estagioNaResposta}`);
+    console.log(`🎙️ [TTS-DECISAO] usarTTS=${usarTTS} | tom=${tomVoz} | audiosJá=${audiosJaEnviados} | calendly=${temCalendly} | leadAudio=${leadEnviouAudio} | emocional=${estagioEmocional} | momento=${momentoAudio} | estágio=${estagioNaResposta} | balões=${mensagensSplit.length}`);
 
     // 🧵 MENSAGENS CRUZADAS: o lead mandou outra msg enquanto a IA "digitava" o 1º balão (o anti-dup do worker roda ANTES
     // desse atraso). Enviar agora gerava 2 respostas seguidas, a 2ª pulando a pergunta da 1ª (bug 2026-11-26, Carla).
@@ -5861,6 +5868,18 @@ if (bookingAtivo && cicloOk && typeof resposta === 'string') {
                         console.log(`🧑‍⚖️ [SUPERVISOR] Apontou [${_probsUteis.join(', ')}] mas não conseguiu reescrever — mantendo rascunho.`);
                     }
                 }
+            }
+        }
+
+        // 🙊 CONVITE SEM INSISTÊNCIA (bug 2026-12-03, Marcos/Carla: 4 convites seguidos): já convidou e o lead perguntou em
+        // vez de topar → a resposta tira a dúvida e checa ("era essa sua dúvida ou quer que eu explique melhor?"). Se a IA (ou o
+        // supervisor) ainda repetir o convite, o código tira a frase do convite. Roda depois do supervisor de propósito.
+        if (typeof resposta === 'string' && !['COMPRA', 'REPASSE', 'AGENDA_RETORNO', 'ENGANO'].includes(intencao)
+            && situacaoConvite(historico, lead) === 'esclarecer') {
+            const _semConvite = tirarConviteRepetido(resposta, contarChecagens(historico));
+            if (_semConvite.mudou) {
+                console.log(`🙊 [CONVITE] ${lead.name}: já foi convidado e fez uma pergunta — convite repetido tirado da resposta.`);
+                resposta = _semConvite.texto;
             }
         }
 
